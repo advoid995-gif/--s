@@ -216,6 +216,8 @@
     if (!files['game.lua'].includes(anchor)) return;
     files['game.lua']=files['game.lua'].replace(anchor,
       "    local battle_view = damei_battle_active() and DAMEI_BATTLE('bg',1)\n"+anchor)
+      .replaceAll('G.booster_pack.alignment.offset.y = -2.2',
+        'G.booster_pack.alignment.offset.y = (G.STATE==G.STATES.BUFFOON_PACK or G.STATE==G.STATES.STANDARD_PACK or G.STATE==G.STATES.PLANET_PACK) and -4.6 or -2.2')
       .replace('if G.SPLASH_BACK and not dusk_home','if G.SPLASH_BACK and not battle_view and not dusk_home');
     files['game.lua']=files['game.lua'].replace(/(for k, v in ipairs\(self\.OVERLAY_TUTORIAL\.highlights\) do)([\s\S]*?love\.graphics\.pop\(\))/, `$1
                     if v.damei_bounds and v.CT==v.damei_bounds then
@@ -231,11 +233,27 @@
                     end`);
     files['blind.lua']=files['blind.lua'].replace('function Blind:defeat(silent)',`function Blind:defeat(silent)
     if G.HUD then G.HUD.damei_result={name=self.loc_name, row=self.pos and self.pos.y or 0, reward=string.rep("$",math.max(0,self.dollars or 0)), target=self.chip_text} end`);
+    files['functions/UI_definitions.lua']=files['functions/UI_definitions.lua'].replace(
+      /UIBox_dyn_container(?=\(\{\s*\{n=G.UIT.C, config=\{align = "cm", padding = 0.05, minw = 4\}, nodes=\{\s*\{n=G.UIT.R[^\n]*\s*\{n=G.UIT.O[^\n]*localize\('k_\w+_pack'\))/g,
+      'damei_pack_label');
     files['functions/UI_definitions.lua']+=`
+function damei_pack_label(children)
+  local frame=UIBox_dyn_container(children)
+  frame.nodes[1].nodes[1].config.minh=0
+  return frame
+end
+local function packTitle()
+  local s=G.TAROT_INTERRUPT or G.STATE
+  if s==G.STATES.BUFFOON_PACK then return 'k_buffoon_pack' end
+  if s==G.STATES.STANDARD_PACK then return 'k_standard_pack' end
+  if s==G.STATES.PLANET_PACK then return 'k_celestial_pack' end
+  if s==G.STATES.TAROT_PACK then return 'k_arcana_pack' end
+  if s==G.STATES.SPECTRAL_PACK then return 'k_spectral_pack' end
+end
 function damei_battle_active()
   if not DAMEI_BATTLE or not G.HUD or not G.hand or not G.GAME.blind or G.STAGE ~= G.STAGES.RUN then return false end
   local s = G.TAROT_INTERRUPT or G.STATE
-  return s==G.STATES.BLIND_SELECT or s==G.STATES.SELECTING_HAND or s==G.STATES.DRAW_TO_HAND or s==G.STATES.HAND_PLAYED or s==G.STATES.NEW_ROUND or s==G.STATES.ROUND_EVAL
+  return packTitle()~=nil or s==G.STATES.BLIND_SELECT or s==G.STATES.SELECTING_HAND or s==G.STATES.DRAW_TO_HAND or s==G.STATES.HAND_PLAYED or s==G.STATES.NEW_ROUND or s==G.STATES.ROUND_EVAL
 end
 do
   local base = create_UIBox_buttons
@@ -261,16 +279,10 @@ do
     end
     return def
   end
-  local function blindPack()
-    local s=G.TAROT_INTERRUPT or G.STATE
-    return G.GAME.PACK_INTERRUPT==G.STATES.BLIND_SELECT and
-      (s==G.STATES.TAROT_PACK or s==G.STATES.PLANET_PACK or s==G.STATES.SPECTRAL_PACK or
-       s==G.STATES.STANDARD_PACK or s==G.STATES.BUFFOON_PACK)
-  end
   local draw = UIBox.draw
   function UIBox:draw(...)
-    local pack=G.HUD and G.hand and G.STAGE==G.STAGES.RUN and DAMEI_BATTLE and DAMEI_PANEL and blindPack()
-    if pack and self==G.blind_prompt_box then return end
+    local pack=G.HUD and G.hand and G.STAGE==G.STAGES.RUN and DAMEI_BATTLE and DAMEI_PANEL and packTitle()
+    if pack and (self==G.blind_prompt_box or self==G.SHOP_SIGN) then return end
     if self==G.HUD or self==G.HUD_blind then
       if (pack or damei_battle_active()) and self.states.visible then
         if self==G.HUD_blind then return end
@@ -293,7 +305,7 @@ do
         local function active(e) return e and (e.states.hover.is or e.states.focus.is) or false end
         DAMEI_BATTLE('hud',unit,saved and saved.name or b.loc_name or '',saved and saved.row or b.config.blind and b.config.blind.pos and b.config.blind.pos.y or 0,
           '奖励 '..(saved and saved.reward or r.dollars_to_be_earned or ''),b.loc_debuff_text or '',saved and saved.target or b.chip_text or '',G.GAME.chips_text or 0,
-          choosing and (G.blind_select and '选择盲注' or '准备发牌') or receipt and '回合结算' or hand.handname_text or '',hand.hand_level or '',hand.chip_text or '',hand.mult_text or '',hand.chip_total_text or '',
+          pack and '选择卡牌' or choosing and (G.blind_select and '选择盲注' or '准备发牌') or receipt and '回合结算' or hand.handname_text or '',hand.hand_level or '',hand.chip_text or '',hand.mult_text or '',hand.chip_total_text or '',
           r.hands_left,r.discards_left,G.GAME.dollars,G.GAME.round_resets.ante..' / '..G.GAME.win_ante,G.GAME.round,active(refs[1]),active(refs[2]))
         if choosing then
           self.damei_portrait_until=G.TIMERS.REAL+0.2
@@ -301,11 +313,10 @@ do
         if self.damei_portrait_until and DAMEI_PANEL then
           local alpha=math.min(1,(self.damei_portrait_until-G.TIMERS.REAL)/0.2)
           if alpha>0 and (choosing or G.STATE==G.STATES.DRAW_TO_HAND) then
-            local reroll=choosing and (G.GAME.used_vouchers["v_retcon"] or G.GAME.used_vouchers["v_directors_cut"])
-            DAMEI_PANEL('chair',-.86*unit,-.55*unit,5.52*unit,(reroll and 3.2 or 3.86)*unit,localize('ph_choose_blind_1')..' '..localize('ph_choose_blind_2'),alpha*alpha*(3-2*alpha))
+            local reroll=not pack and choosing and (G.GAME.used_vouchers["v_retcon"] or G.GAME.used_vouchers["v_directors_cut"])
+            DAMEI_PANEL('chair',-.86*unit,-.55*unit,5.52*unit,(reroll and 3.2 or 3.86)*unit,pack and localize(pack) or localize('ph_choose_blind_1')..' '..localize('ph_choose_blind_2'),alpha*alpha*(3-2*alpha))
           else self.damei_portrait_until=nil end
         end
-        if pack then return end
         DAMEI_BATTLE('top',unit,#G.jokers.cards,G.jokers.config.card_limit,#G.consumeables.cards,G.consumeables.config.card_limit)
         if G.STATE==G.STATES.SELECTING_HAND and #G.hand.highlighted>0 and hand.handname_text and hand.handname_text~='' and not G.deck_preview and #G.play.cards==0 then
           local card=G.jokers.cards[1]
