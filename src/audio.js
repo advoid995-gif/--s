@@ -68,7 +68,7 @@ const sound = name => asset('sounds/' + name + '.ogg');
 
     _warm() {      // throttled background decode of every SFX so first triggers are instant
       if (!this.ctx || !this.canFetch || !root.ATB_DATA) return;
-      for (const n of root.ATB_DATA.sounds) if (!/^(music|ambient|introPad)/.test(n)) this.queue.push(n);
+      for (const n of root.ATB_DATA.sounds) if (!/^music/.test(n) && !/^ambient/.test(n)) this.queue.push(n);
       this._pump();
     }
     _pump() {
@@ -100,7 +100,7 @@ const sound = name => asset('sounds/' + name + '.ogg');
     }
 
     srcPlay(id) {
-      const s = this.sources.get(id); if (!s || /^(music|ambient|introPad)/.test(s.name)) return;
+      const s = this.sources.get(id); if (!s) return;
       if (s.vol <= 0 && !s.stream) return;          // the original pre-warms every sound silently; skip that work
       if (s.stream) { s.playing = true; if (s.vol > 0.001) this._startMusic(s); return; }
       s.playing = true;
