@@ -66,7 +66,7 @@ end
   hook(g,'    TableStory.round()', "    DAMEI_BOOK('enter',G.GAME.blind.config.blind.key)")
   hook(g,'    Cast.result(outcome)',`    if not ended then
       if outcome=='loss' or outcome=='clear' then Journal.result=outcome end
-      DAMEI_BOOK('finish',outcome,G.GAME.round_resets.ante,G.GAME.win_ante,G.GAME.hands_played or 0,G.GAME.blind and G.GAME.blind:get_type() or '')
+      DAMEI_BOOK('finish',outcome,G.GAME.round_resets.ante,G.GAME.win_ante,G.GAME.hands_played or 0,G.GAME.blind and G.GAME.blind:get_type() or '',G.GAME.chips,G.GAME.blind and G.GAME.blind.chips,pending and pending.left,pending and pending.score,pending and pending.before)
     end`)
   hook(g,"    send('hand_submit',pending)","    DAMEI_BOOK('submit',Journal.cards(),g.round,hand,g.blind.chips,g.current_round.hands_left,pending.boss)")
   hook(g,'    pending.valid, pending.key = true, names[display]',"    DAMEI_BOOK('valid',display)")
@@ -309,6 +309,49 @@ function setup(v,host,artURL){
     seen[key]=true;save()
     return true
   }
+  function availableLine(who,kind){
+    const id=seatRole(who)?.lines[kind]
+    return id&&!db.seatSeen?.[who+'|'+id]?lines[id]:null
+  }
+  function offerReaction(at,...kinds){
+    const who=activeHome()
+    const kind=kinds.find(Boolean)
+    run.reaction=kind&&availableLine(who,kind)&&v.companion&&v.mode!=='quiet'?{at,who,kind}:null
+    save()
+  }
+  function tryReaction(){
+    const pending=run?.reaction,result=stage==='loss'||stage==='clear'
+    if(!pending||pending.at!==stage||!panel.hidden||now()-stable<500||document.hidden||
+      v.dialog?.open||v.talk.blocked||v.cast.active||v.pending||v.current||flash.childElementCount||
+      (!result&&ui.hasAttribute('data-covered'))||!v.companion||v.mode==='quiet')return
+    const {who,kind}=pending
+    const row=availableLine(who,kind)
+    if(!row||who!==activeHome()){delete run.reaction;return}
+    const id=seatRole(who).lines[kind]
+    const auto=!result&&!v.paused&&run.reactionRound!==round&&!run.seat?.auto&&(run.seatCount||0)<3&&Date.now()-(run.seatTime||0)>=45000
+    const play=manual=>{
+      if(run?.reaction!==pending||!panel.hidden||v.dialog?.open||activeHome()!==who)return
+      if(manual&&result)claim()
+      if(v.current||v.pending||v.cast.active||v.talk.blocked)return
+      if(!seatOnce(who,id))return
+      delete run.reaction
+      if(!manual){
+        run.seatCount=(run.seatCount||0)+1;run.seatTime=Date.now();run.reactionRound=round
+      }
+      flush()
+      dock.querySelector('.seatPrompt')?.remove()
+      const note=node('div','','color:#fff4d6;text-shadow:0 2px 4px #09081b;font-weight:800;pointer-events:none')
+      if(result)note.className='seatResult'
+      note.append(node('strong',who,'color:#ffdc77'))
+      const caption=node('div',row.text_zh)
+      note.append(caption);dock.append(note)
+      const n=serial
+      v.date.show({id,scene:'seat',speaker:who,caption,manual,stage:round,windowMs:3000,idle:()=>n===serial&&note.isConnected}).then(save)
+      setTimeout(()=>{if(n===serial)note.remove()},Math.max(3500,row.seconds*1000+650))
+    }
+    if(auto)play(false)
+    else if(!dock.querySelector('.seatPrompt'))btn(dock,who+' · 聊聊',()=>play(true)).className='seatPrompt'
+  }
   function seatPose(frame){
     if(!seatButton||frame===seatFrame)return
     const who=seat.dataset.who
@@ -342,7 +385,7 @@ function setup(v,host,artURL){
       const fresh=seatOnce(who,id)
       if(!fresh&&!manual&&kind==='guess')return
       hushSeat()
-      seatPose(({tap:3,guess:1,promise:1,secret:2,hit:2,wait:1})[kind])
+      seatPose(({tap:3,guess:1,promise:1,secret:2,hit:2,wait:1,luck:2,rest:0})[kind])
       seatDue=now()+Math.max(3200,info.seconds*1000+600)
       if(!fresh&&!options)return
       seatKind=kind;seatButton.classList.add('speaking')
@@ -356,11 +399,17 @@ function setup(v,host,artURL){
     }
     if(options&&!seatSpeech.querySelector('button')){
       seatDue=Infinity
-      role.options.forEach((label,i)=>btn(seatSpeech,label,()=>{
+      if(!state.answered)role.options.forEach((label,i)=>btn(seatSpeech,label,()=>{
         if(run?.seat!==state||state.answered||seatBusy())return
         state.answered=true;state.promise=i===0;save();flush()
         seatSay(i?'secret':'promise')
       },!i))
+      for(const [key,label] of [['luck','借点好运'],['rest','歇一会儿']]){
+        if(availableLine(who,key))btn(seatSpeech,label,()=>{
+          if(run?.seat===state&&!seatBusy()&&availableLine(who,key))seatSay(key)
+        })
+      }
+      if(!seatSpeech.querySelector('button'))seatDue=now()+3500
     }
     return true
   }
@@ -380,7 +429,7 @@ function setup(v,host,artURL){
     }
     if(!seatKind||seatKind==='guess'){
       if(!run.seat.answered)seatSay('guess',true)
-      else seatSay('wait')
+      else seatSay('wait',!!(availableLine(run.seat.who,'luck')||availableLine(run.seat.who,'rest')))
     }
     seatTaps=taps
   }
@@ -408,7 +457,7 @@ function setup(v,host,artURL){
     if(seatPending){
       const {kind,owner}=seatPending;seatPending=null
       if(owner!==state||seatBusy()||seatDue)return
-      const canSpeak=!state.auto&&(run.seatCount||0)<3&&Date.now()-(run.seatTime||0)>=45000
+      const canSpeak=run.reactionRound!==round&&!state.auto&&(run.seatCount||0)<3&&Date.now()-(run.seatTime||0)>=45000
       if(canSpeak&&seatSay(kind,false,false)){
         state.auto=true;run.seatCount=(run.seatCount||0)+1;run.seatTime=Date.now();save()
       }else if(kind==='hit'){
@@ -590,21 +639,39 @@ function setup(v,host,artURL){
         }
       }
       updateSeat(inHand,ready)
-      if(now()-stable>300&&panel.hidden)refresh()
+      if(now()-stable>300&&panel.hidden){
+        refresh()
+        if(run?.reaction)tryReaction()
+      }
       return
     }
     if(!run)return
     if(k==='guide'){const who=Object.keys(roles).find(n=>roles[n]===x)||names[x];meet(who,x)}
     if(k==='meet'||k==='enter')meet(names[x],x)
     if(k==='shop'){
+      if(run.reaction?.at==='cash')delete run.reaction
       shop=x&&run.shopState?run.shopState:{cup:!run.mid&&!run.result&&(x?!!run.drink||!run.shopSeen:!run.shopSeen)}
       run.shopState=shop
       save()
       run.shopSeen=true
     }
-    if(k==='leave'){delete run.shopState;shop=null;save();run.midOffer=false;close()}
-    if(k==='trade'&&shop){shop.paid=true;shop.reroll=!!x;save();stable=now();close()}
+    if(k==='leave'){if(run.reaction?.at==='shop')delete run.reaction;delete run.shopState;shop=null;save();run.midOffer=false;close()}
+    if(k==='trade'&&shop){
+      shop.paid=true;shop.reroll=!!x
+      shop.refreshes=x?(shop.refreshes||0)+1:0
+      if(shop.refreshes===3)offerReaction('shop','shop')
+      if(!x&&run.reaction?.at==='shop')delete run.reaction
+      save();stable=now();close()
+    }
     if(k==='finish'){
+      const total=c,goal=hands,left=inHand,points=selected,before=ready
+      if(x==='loss'&&!run.result){
+        const previous=db.runs.slice(db.runs.indexOf(run)+1).find(r=>r.result&&r.played)
+        const near=goal>0&&total<goal&&goal-total<=Math.max(1,goal*.05)
+        offerReaction('loss',near&&'near',previous?.result==='loss'&&u>0&&'streak')
+      }else if(['win','boss','clear'].includes(x)&&goal>0&&total>=goal){
+        offerReaction(x==='clear'?'clear':'cash',left===1&&before<goal&&'clutch',points>=5*goal&&'big')
+      }
       if(x!=='continue'&&run.seat)run.seat.promise=false
       if(x==='boss'&&y>=Math.ceil(z/2)&&y<z&&!run.mid){run.mid=true;run.midOffer=true}
       if(!run.result&&(x==='clear'||x==='loss')){
@@ -617,6 +684,7 @@ function setup(v,host,artURL){
       seatPending={kind:'guess',owner:run.seat}
     }
     if(k==='submit'){
+      delete run.reaction
       if(run.seat)run.seat.discards=0
       seatPending=null
       flash.replaceChildren()
@@ -1190,7 +1258,7 @@ function setup(v,host,artURL){
     if(i+1<list.length)btn(panel,'下一句',()=>replay(r,list,back,i+1))
     btn(panel,'关闭',close)
   }
-  return {capture,quiet:()=>quiet,castArt,hideInteraction(){updateSeat(false);close();flash.replaceChildren()},reading:()=>!panel.hidden,customHome:event=>event!=='home_tap'||!!db.home&&db.home!=='蕾塞'||db.hide,dispose(){
+  return {capture,quiet:()=>quiet,castArt,hideInteraction(){updateSeat(false);close();flash.replaceChildren()},reading:()=>!panel.hidden||!!dock.querySelector('.seatResult'),customHome:event=>event!=='home_tap'||!!db.home&&db.home!=='蕾塞'||db.hide,dispose(){
     window.removeEventListener("pagehide",flush);document.removeEventListener("visibilitychange",hide);close();clearInterval(interval);flush();ui.remove()
     for(const t of ['pointerdown','keydown'])document.removeEventListener(t,dismiss,true)
   }}
