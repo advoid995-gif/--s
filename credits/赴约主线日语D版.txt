@@ -1,0 +1,5 @@
+VOICEVOX:あいえるたん
+VOICEVOX:ナースロボ＿タイプＴ
+VOICEVOX:四国めたん
+VOICEVOX:春日部つむぎ
+VOICEVOX:琴詠ニア
